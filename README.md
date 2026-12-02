@@ -1,4 +1,4 @@
-# DSS AHP–TOPSIS Cloud Storage — Demo Tugas Kuliah
+# DSS AHP–TOPSIS Cloud Storage
 
 ## Isi aplikasi
 - Dashboard
