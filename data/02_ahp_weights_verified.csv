@@ -1,0 +1,9 @@
+﻿criterion,reported_weight_percent_table9,reported_weight_fraction,normalized_fraction_for_topsis,normalized_percent_for_topsis,note
+CPU cores,33.0,0.33,0.3303303303303303,33.033033033033036,Normalized from Table 9 reported percentages; reported total = 99.9% due rounding.
+Repository / storage,27.3,0.273,0.2732732732732733,27.32732732732733,Normalized from Table 9 reported percentages; reported total = 99.9% due rounding.
+Operating system,14.7,0.147,0.14714714714714713,14.714714714714713,Normalized from Table 9 reported percentages; reported total = 99.9% due rounding.
+Mobile access,8.7,0.087,0.08708708708708708,8.708708708708707,Normalized from Table 9 reported percentages; reported total = 99.9% due rounding.
+Synchronization,5.0,0.05,0.05005005005005005,5.005005005005005,Normalized from Table 9 reported percentages; reported total = 99.9% due rounding.
+Sharing,6.2,0.062,0.062062062062062065,6.206206206206207,Normalized from Table 9 reported percentages; reported total = 99.9% due rounding.
+Free storage,2.8,0.027999999999999997,0.028028028028028024,2.8028028028028023,Normalized from Table 9 reported percentages; reported total = 99.9% due rounding.
+Trial period,2.2,0.022000000000000002,0.022022022022022025,2.2022022022022023,Normalized from Table 9 reported percentages; reported total = 99.9% due rounding.

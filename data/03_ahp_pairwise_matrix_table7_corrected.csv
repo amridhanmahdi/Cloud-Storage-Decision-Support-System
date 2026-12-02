@@ -1,0 +1,9 @@
+﻿criterion,CPU cores,Repository / storage,Operating system,Mobile access,Synchronization,Sharing,Free storage,Trial period
+CPU cores,1.0,2.0,5.0,5.0,6.0,6.0,8.0,8.0
+Repository / storage,0.5,1.0,5.0,5.0,6.0,6.0,8.0,8.0
+Operating system,0.2,0.2,1.0,2.0,5.0,5.0,5.0,9.0
+Mobile access,0.2,0.2,0.5,1.0,2.0,2.0,5.0,5.0
+Synchronization,0.16666666666666666,0.16666666666666666,0.2,0.5,1.0,2.0,2.0,2.0
+Sharing,0.16666666666666666,0.16666666666666666,0.2,0.5,0.5,1.0,5.0,5.0
+Free storage,0.125,0.125,0.2,0.2,0.5,0.2,1.0,2.0
+Trial period,0.125,0.125,0.125,0.2,0.5,0.2,0.5,1.0

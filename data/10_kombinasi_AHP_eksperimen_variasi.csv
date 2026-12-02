@@ -1,0 +1,10 @@
+Scenario,CPU vs Repository,CPU vs Operating System,CPU vs Mobile Access,CPU vs Synchronization,CPU vs Sharing,CPU vs Free Storage,CPU vs Trial Period,Repository vs Operating System,Repository vs Mobile Access,Repository vs Synchronization,Repository vs Sharing,Repository vs Free Storage,Repository vs Trial Period,Operating System vs Mobile Access,Operating System vs Synchronization,Operating System vs Sharing,Operating System vs Free Storage,Operating System vs Trial Period,Mobile Access vs Synchronization,Mobile Access vs Sharing,Mobile Access vs Free Storage,Mobile Access vs Trial Period,Synchronization vs Sharing,Synchronization vs Free Storage,Synchronization vs Trial Period,Sharing vs Free Storage,Sharing vs Trial Period,Free Storage vs Trial Period,CR,Status
+01_CPU_dominan,2,2,3,3,4,8,4,1,2,2,3,5,3,1,1,2,4,2,1,2,3,2,2,3,2,2,1,1/2,0.0061283851187484,Konsisten
+02_Repository_dominan,1/2,1,1,1,2,2,2,2,3,3,4,4,4,2,2,3,3,3,1,2,2,2,2,2,2,1,1,1,0.0062380527687604,Konsisten
+03_OS_dominan,1,1/3,1/2,1,1,2,2,1/2,1,1,1,2,2,2,3,3,4,4,2,2,3,3,1,2,2,2,2,1,0.0068751757674432,Konsisten
+04_Mobile_dominan,1,1/2,1/3,1,1,2,2,1/2,1/3,1,1,2,2,1/2,1,2,3,3,2,3,4,4,1,2,2,2,2,1,0.0068751757674432,Konsisten
+05_Synchronization_dominan,1,1,1,1/3,1/2,2,2,1,1,1/3,1/2,2,2,1,1/3,1/2,2,2,1/2,1,2,2,2,4,4,3,3,1,0.006875175767443,Konsisten
+06_Sharing_dominan,1,1,1,1/2,1/3,2,2,1,1,1/2,1/3,2,2,1,1/2,1/3,2,2,1,1/2,2,2,1/2,3,3,4,4,1,0.0068751757674432,Konsisten
+07_FreeStorage_dominan,1/2,1/2,1/2,1/2,1/2,1/4,1,1,1,1,1,1/3,2,1,1,1,1/3,2,1,1,1/3,2,1,1/3,2,1/2,2,4,0.0031308348788446,Konsisten
+08_TrialPeriod_dominan,1/2,1/2,1/2,1/2,1/2,1,1/4,1,1,1,1,2,1/3,1,1,1,2,1/3,1,1,2,1/3,1,2,1/3,2,1/3,1/4,0.0026119652784387,Konsisten
+10_Kontradiksi_tidak_konsisten,5,2,3,3,4,8,1/9,1,2,2,3,5,5,1,1,2,4,2,1,2,3,2,2,3,2,2,1,1/2,0.3000280144588843,Tidak konsisten
