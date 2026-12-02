@@ -103,17 +103,43 @@ def calculate_ahp(matrix):
     return w, lambda_max, ci, cr
 
 def calculate_topsis(data, weights):
+    """Hitung seluruh tahapan TOPSIS dan kembalikan tabel audit per tahap."""
     X = data[COLS].to_numpy(dtype=float)
+
+    # 1. Matriks keputusan (X)
+    decision = pd.DataFrame(X, columns=CRITERIA)
+    decision.insert(0, "Provider", data["provider"].values)
+
+    # 2. Normalisasi vektor: r_ij = x_ij / sqrt(sum_i x_ij^2)
     denom = np.sqrt((X ** 2).sum(axis=0))
     R = X / np.where(denom == 0, 1, denom)
+    normalized = pd.DataFrame(R, columns=CRITERIA)
+    normalized.insert(0, "Provider", data["provider"].values)
+
+    # 3. Matriks ternormalisasi terbobot: v_ij = w_j * r_ij
     V = R * weights
-    positive = V.max(axis=0)  # semua kriteria benefit
+    weighted = pd.DataFrame(V, columns=CRITERIA)
+    weighted.insert(0, "Provider", data["provider"].values)
+
+    # Seluruh kriteria diperlakukan sebagai benefit sesuai asumsi model proyek.
+    positive = V.max(axis=0)
     negative = V.min(axis=0)
+
+    # 4. Solusi ideal positif dan negatif
+    ideals = pd.DataFrame({
+        "Kriteria": CRITERIA,
+        "Bobot AHP": weights,
+        "A+": positive,
+        "A-": negative,
+    })
+
+    # 5. Jarak terhadap solusi ideal positif dan negatif
     d_positive = np.sqrt(((V - positive) ** 2).sum(axis=1))
     d_negative = np.sqrt(((V - negative) ** 2).sum(axis=1))
     total = d_positive + d_negative
     cc = np.divide(d_negative, total, out=np.zeros_like(total), where=total != 0)
 
+    # 6. Nilai preferensi dan ranking akhir
     result = data[["alternative_id", "provider"]].copy()
     result["D+"] = d_positive
     result["D-"] = d_negative
@@ -123,17 +149,11 @@ def calculate_topsis(data, weights):
     ).astype(int)
     result = result.sort_values(["Peringkat", "provider"]).reset_index(drop=True)
 
-    normalized = pd.DataFrame(R, columns=CRITERIA)
-    normalized.insert(0, "Provider", data["provider"])
-    weighted = pd.DataFrame(V, columns=CRITERIA)
-    weighted.insert(0, "Provider", data["provider"])
-    ideals = pd.DataFrame({
-        "Kriteria": CRITERIA,
-        "Bobot": weights,
-        "A+": positive,
-        "A-": negative,
-    })
-    return result, normalized, weighted, ideals
+    distances = data[["alternative_id", "provider"]].copy()
+    distances["D+"] = d_positive
+    distances["D-"] = d_negative
+
+    return result, decision, normalized, weighted, ideals, distances
 
 def build_pairwise_matrix(values):
     n = len(CRITERIA)
@@ -354,32 +374,120 @@ elif page == "AHP – Bobot Kriteria":
 # ============================================================
 elif page == "TOPSIS – Perhitungan":
     st.subheader("TOPSIS – Perhitungan")
+    st.write(
+        "Halaman ini memperlihatkan enam tahapan perhitungan TOPSIS secara transparan, "
+        "mulai dari matriks keputusan sampai ranking akhir."
+    )
     if not st.session_state.ahp_done or st.session_state.weights is None:
-        st.warning("Bobot AHP belum tersedia. Selesaikan input AHP terlebih dahulu.")
+        st.warning("Bobot AHP belum tersedia. Selesaikan pemilihan sumber bobot terlebih dahulu.")
     elif st.session_state.cr is None or st.session_state.cr >= 0.10:
         st.error("TOPSIS dikunci karena CR tidak memenuhi syarat < 0,10. Kembali ke halaman AHP.")
     else:
-        st.success(f"Bobot siap digunakan. Sumber: {st.session_state.weight_source} | CR = {st.session_state.cr:.4f}")
+        st.success(
+            f"Bobot siap digunakan. Sumber: {st.session_state.weight_source} "
+            f"| CR = {st.session_state.cr:.4f}"
+        )
+        with st.expander("Bobot AHP yang digunakan", expanded=True):
+            weight_view = pd.DataFrame({"Kriteria": CRITERIA, "Bobot": st.session_state.weights})
+            weight_view["Bobot (%)"] = weight_view["Bobot"] * 100
+            st.dataframe(
+                weight_view.style.format({"Bobot": "{:.5f}", "Bobot (%)": "{:.2f}%"}),
+                use_container_width=True,
+                hide_index=True,
+            )
+
         if st.button("Jalankan perhitungan TOPSIS", type="primary"):
-            result, normalized, weighted, ideals = calculate_topsis(alternatives, st.session_state.weights)
+            (result, decision, normalized, weighted,
+             ideals, distances) = calculate_topsis(alternatives, st.session_state.weights)
             st.session_state.topsis_result = result
+            st.session_state.decision = decision
             st.session_state.normalized = normalized
             st.session_state.weighted = weighted
             st.session_state.ideals = ideals
-            st.success("Perhitungan TOPSIS selesai.")
+            st.session_state.distances = distances
+            st.success("Seluruh tahapan perhitungan TOPSIS selesai.")
+
         if "topsis_result" in st.session_state:
-            st.markdown("#### Tahapan perhitungan")
-            st.write("1. Normalisasi matriks keputusan dengan normalisasi vektor.")
-            st.write("2. Mengalikan matriks normalisasi dengan bobot AHP.")
-            st.write("3. Menentukan solusi ideal positif (A+) dan negatif (A−).")
-            st.write("4. Menghitung jarak setiap alternatif terhadap A+ dan A−.")
-            st.write("5. Menghitung Closeness Coefficient untuk menentukan ranking.")
-            with st.expander("Matriks ternormalisasi"):
-                st.dataframe(st.session_state.normalized, use_container_width=True, hide_index=True)
-            with st.expander("Matriks ternormalisasi terbobot"):
-                st.dataframe(st.session_state.weighted, use_container_width=True, hide_index=True)
-            with st.expander("Solusi ideal positif dan negatif"):
-                st.dataframe(st.session_state.ideals, use_container_width=True, hide_index=True)
+            st.markdown("### Transparansi enam tahapan TOPSIS")
+
+            with st.expander("1. Matriks keputusan (X)", expanded=True):
+                st.caption(
+                    "Berisi nilai awal setiap alternatif untuk delapan kriteria setelah preprocessing. "
+                    "Satuan mengikuti masing-masing kriteria: CPU cores, GB, skor kompatibilitas, "
+                    "indikator fitur, dan hari trial."
+                )
+                st.dataframe(
+                    st.session_state.decision.style.format({c: "{:.4f}" for c in CRITERIA}),
+                    use_container_width=True, hide_index=True
+                )
+
+            with st.expander("2. Matriks ternormalisasi (R)"):
+                st.caption(
+                    "Normalisasi vektor: rᵢⱼ = xᵢⱼ / √(Σᵢ xᵢⱼ²). "
+                    "Normalisasi membuat nilai antarkriteria berada pada skala yang dapat dibandingkan."
+                )
+                st.dataframe(
+                    st.session_state.normalized.style.format({c: "{:.6f}" for c in CRITERIA}),
+                    use_container_width=True, hide_index=True
+                )
+
+            with st.expander("3. Matriks ternormalisasi terbobot (V)"):
+                st.caption(
+                    "Setiap nilai R dikalikan bobot AHP kriterianya: vᵢⱼ = wⱼ × rᵢⱼ."
+                )
+                st.dataframe(
+                    st.session_state.weighted.style.format({c: "{:.6f}" for c in CRITERIA}),
+                    use_container_width=True, hide_index=True
+                )
+
+            with st.expander("4. Solusi ideal positif (A+) dan negatif (A−)"):
+                st.caption(
+                    "Dalam konfigurasi proyek saat ini seluruh delapan kriteria diperlakukan sebagai benefit. "
+                    "Karena itu A+ adalah nilai maksimum dan A− adalah nilai minimum pada setiap kolom V."
+                )
+                st.dataframe(
+                    st.session_state.ideals.style.format(
+                        {"Bobot AHP": "{:.5f}", "A+": "{:.6f}", "A-": "{:.6f}"}
+                    ),
+                    use_container_width=True, hide_index=True
+                )
+
+            with st.expander("5. Jarak alternatif terhadap solusi ideal"):
+                st.caption(
+                    "D+ = √Σ(vᵢⱼ − A+ⱼ)² dan D− = √Σ(vᵢⱼ − A−ⱼ)². "
+                    "Alternatif yang baik cenderung memiliki D+ kecil dan D− besar."
+                )
+                st.dataframe(
+                    st.session_state.distances.style.format({"D+": "{:.6f}", "D-": "{:.6f}"}),
+                    use_container_width=True, hide_index=True
+                )
+
+            with st.expander("6. Nilai preferensi dan ranking akhir", expanded=True):
+                st.caption(
+                    "Closeness Coefficient = D− / (D+ + D−). "
+                    "Nilai lebih besar menunjukkan alternatif lebih dekat ke solusi ideal positif "
+                    "dan lebih jauh dari solusi ideal negatif."
+                )
+                st.dataframe(
+                    st.session_state.topsis_result.style.format({
+                        "D+": "{:.6f}",
+                        "D-": "{:.6f}",
+                        "Closeness Coefficient": "{:.6f}",
+                    }),
+                    use_container_width=True, hide_index=True
+                )
+                st.bar_chart(
+                    st.session_state.topsis_result.sort_values(
+                        "Closeness Coefficient", ascending=True
+                    ).set_index("provider")["Closeness Coefficient"]
+                )
+                csv = st.session_state.topsis_result.to_csv(index=False).encode("utf-8-sig")
+                st.download_button(
+                    "Unduh ranking TOPSIS (CSV)",
+                    data=csv,
+                    file_name="hasil_ranking_ahp_topsis.csv",
+                    mime="text/csv",
+                )
 
 # ============================================================
 # PAGE 5: RESULTS
