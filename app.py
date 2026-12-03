@@ -285,11 +285,9 @@ if page == "Dashboard":
 elif page == "Data Alternatif":
     st.subheader("Data Alternatif dan Pengelolaan Kriteria")
     st.write("Kriteria dasar berasal dari dataset. Kriteria tambahan hanya dibuat jika pengguna mengisinya secara manual.")
-    with st.expander("+ Tambah kriteria secara manual", expanded=True):
+    with st.expander("+ Tambah kriteria secara manual", expanded=False):
         with st.form("add_custom_criterion"):
             cname = st.text_input("Nama kriteria", placeholder="Contoh: Security")
-            cdesc = st.text_input("Deskripsi (opsional)")
-            ctype = st.selectbox("Tipe nilai", ["Numerik"])
             direction = st.selectbox("Jenis preferensi", ["Benefit", "Cost"], help="Benefit: semakin besar semakin baik. Cost: semakin kecil semakin baik.")
             submitted = st.form_submit_button("Tambah Kriteria")
             if submitted:
@@ -298,7 +296,7 @@ elif page == "Data Alternatif":
                 elif cname.strip().lower() in [x["name"].lower() for x in st.session_state.custom_criteria] or cname.strip().lower() in [x.lower() for x in CRITERIA]: st.error("Nama kriteria sudah digunakan.")
                 else:
                     key = "custom_" + str(len(st.session_state.custom_criteria)+1)
-                    st.session_state.custom_criteria.append({"name": cname.strip(), "description": cdesc, "direction": direction, "col": key})
+                    st.session_state.custom_criteria.append({"name": cname.strip(), "direction": direction, "col": key})
                     st.session_state.custom_values[key] = [0.0] * len(alternatives)
                     st.session_state.ahp_done = False
                     st.success(f"Kriteria '{cname.strip()}' ditambahkan. Isi nilainya pada tabel di bawah.")
@@ -306,7 +304,7 @@ elif page == "Data Alternatif":
         st.markdown("#### Kriteria tambahan")
         for idx, item in enumerate(st.session_state.custom_criteria):
             c1, c2, c3 = st.columns([4, 2, 1])
-            c1.write(f"**{item['name']}** — {item['description'] or 'Tanpa deskripsi'}")
+            c1.write(f"**{item['name']}**")
             c2.caption(item["direction"])
             if c3.button("Hapus", key=f"remove_{item['col']}"):
                 st.session_state.custom_criteria.pop(idx); st.session_state.custom_values.pop(item["col"], None)
