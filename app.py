@@ -54,7 +54,7 @@ SAATY = {
     "6": 6.0, "7": 7.0, "8": 8.0, "9": 9.0,
 }
 SAATY_OPTIONS = list(SAATY.keys())
-RI = {1:0, 2:0, 3:0.58, 4:0.90, 5:1.12, 6:1.24, 7:1.32, 8:1.41, 9:1.45, 10:1.49}
+RI = {1:0, 2:0, 3:0.58, 4:0.90, 5:1.12, 6:1.24, 7:1.32, 8:1.41, 9:1.45, 10:1.49, 11:1.51, 12:1.48, 13:1.56, 14:1.57, 15:1.59}
 PAPER_WEIGHTS = np.array([33.0, 27.3, 14.7, 8.7, 5.0, 6.2, 2.8, 2.2], dtype=float)
 PAPER_WEIGHTS /= PAPER_WEIGHTS.sum()
 
@@ -102,70 +102,58 @@ def calculate_ahp(matrix):
     cr = ci / RI[n] if RI[n] else 0.0
     return w, lambda_max, ci, cr
 
-def calculate_topsis(data, weights):
-    """Hitung seluruh tahapan TOPSIS dan kembalikan tabel audit per tahap."""
-    X = data[COLS].to_numpy(dtype=float)
-
-    # 1. Matriks keputusan (X)
-    decision = pd.DataFrame(X, columns=CRITERIA)
+def calculate_topsis(data, weights, criteria_names, criterion_cols, directions):
+    X = data[criterion_cols].to_numpy(dtype=float)
+    decision = pd.DataFrame(X, columns=criteria_names)
     decision.insert(0, "Provider", data["provider"].values)
-
-    # 2. Normalisasi vektor: r_ij = x_ij / sqrt(sum_i x_ij^2)
     denom = np.sqrt((X ** 2).sum(axis=0))
     R = X / np.where(denom == 0, 1, denom)
-    normalized = pd.DataFrame(R, columns=CRITERIA)
+    normalized = pd.DataFrame(R, columns=criteria_names)
     normalized.insert(0, "Provider", data["provider"].values)
-
-    # 3. Matriks ternormalisasi terbobot: v_ij = w_j * r_ij
     V = R * weights
-    weighted = pd.DataFrame(V, columns=CRITERIA)
+    weighted = pd.DataFrame(V, columns=criteria_names)
     weighted.insert(0, "Provider", data["provider"].values)
-
-    # Seluruh kriteria diperlakukan sebagai benefit sesuai asumsi model proyek.
-    positive = V.max(axis=0)
-    negative = V.min(axis=0)
-
-    # 4. Solusi ideal positif dan negatif
-    ideals = pd.DataFrame({
-        "Kriteria": CRITERIA,
-        "Bobot AHP": weights,
-        "A+": positive,
-        "A-": negative,
-    })
-
-    # 5. Jarak terhadap solusi ideal positif dan negatif
+    positive, negative = [], []
+    for j, direction in enumerate(directions):
+        if direction == "Benefit":
+            positive.append(V[:, j].max()); negative.append(V[:, j].min())
+        else:
+            positive.append(V[:, j].min()); negative.append(V[:, j].max())
+    positive, negative = np.array(positive), np.array(negative)
+    ideals = pd.DataFrame({"Kriteria": criteria_names, "Arah": directions,
+                           "Bobot AHP": weights, "A+": positive, "A-": negative})
     d_positive = np.sqrt(((V - positive) ** 2).sum(axis=1))
     d_negative = np.sqrt(((V - negative) ** 2).sum(axis=1))
     total = d_positive + d_negative
     cc = np.divide(d_negative, total, out=np.zeros_like(total), where=total != 0)
-
-    # 6. Nilai preferensi dan ranking akhir
     result = data[["alternative_id", "provider"]].copy()
-    result["D+"] = d_positive
-    result["D-"] = d_negative
+    result["D+"] = d_positive; result["D-"] = d_negative
     result["Closeness Coefficient"] = cc
-    result["Peringkat"] = result["Closeness Coefficient"].rank(
-        ascending=False, method="min"
-    ).astype(int)
+    result["Peringkat"] = result["Closeness Coefficient"].rank(ascending=False, method="min").astype(int)
     result = result.sort_values(["Peringkat", "provider"]).reset_index(drop=True)
-
     distances = data[["alternative_id", "provider"]].copy()
-    distances["D+"] = d_positive
-    distances["D-"] = d_negative
-
+    distances["D+"] = d_positive; distances["D-"] = d_negative
     return result, decision, normalized, weighted, ideals, distances
 
-def build_pairwise_matrix(values):
-    n = len(CRITERIA)
+def build_pairwise_matrix(values, n):
     matrix = np.ones((n, n), dtype=float)
     for i in range(n):
         for j in range(i + 1, n):
             value = SAATY[values[(i, j)]]
-            matrix[i, j] = value
-            matrix[j, i] = 1 / value
+            matrix[i, j] = value; matrix[j, i] = 1 / value
     return matrix
 
 alternatives, raw_data, weight_data = load_data()
+
+def _active_data():
+    frame = alternatives.copy()
+    for item in st.session_state.custom_criteria:
+        frame[item["col"]] = st.session_state.custom_values[item["col"]]
+    return frame
+
+def _active_criteria_names(): return CRITERIA + [x["name"] for x in st.session_state.custom_criteria]
+def _active_criterion_cols(): return COLS + [x["col"] for x in st.session_state.custom_criteria]
+def _active_directions(): return ["Benefit"] * len(CRITERIA) + [x["direction"] for x in st.session_state.custom_criteria]
 
 # ============================================================
 # SESSION STATE
@@ -182,6 +170,10 @@ if "cr" not in st.session_state:
     st.session_state.cr = None
 if "weight_source" not in st.session_state:
     st.session_state.weight_source = None
+if "custom_criteria" not in st.session_state:
+    st.session_state.custom_criteria = []
+if "custom_values" not in st.session_state:
+    st.session_state.custom_values = {}
 
 # ============================================================
 # SIDEBAR NAVIGASI
@@ -226,7 +218,7 @@ if page == "Dashboard":
     st.subheader("Dashboard")
     c1, c2, c3 = st.columns(3)
     c1.metric("Alternatif", f"{len(alternatives)} provider")
-    c2.metric("Kriteria", f"{len(CRITERIA)} kriteria")
+    c2.metric("Kriteria", f"{len(CRITERIA) + len(st.session_state.custom_criteria)} kriteria")
     c3.metric("Metode", "AHP + TOPSIS")
     st.markdown("### Tujuan sistem")
     st.write(
@@ -263,111 +255,135 @@ if page == "Dashboard":
 # PAGE 2: ALTERNATIVES
 # ============================================================
 elif page == "Data Alternatif":
-    st.subheader("Data Alternatif")
-    st.write("Berikut 20 provider dan nilai kriteria setelah preprocessing.")
-    shown = alternatives[["alternative_id", "provider"] + COLS].rename(
-        columns={"alternative_id": "ID", "provider": "Provider", **DISPLAY_NAMES}
-    )
-    st.dataframe(shown, use_container_width=True, hide_index=True)
+    st.subheader("Data Alternatif dan Pengelolaan Kriteria")
+    st.write("Kriteria dasar berasal dari dataset. Kriteria tambahan hanya dibuat jika pengguna mengisinya secara manual.")
+    with st.expander("+ Tambah kriteria secara manual", expanded=True):
+        with st.form("add_custom_criterion"):
+            cname = st.text_input("Nama kriteria", placeholder="Contoh: Security")
+            cdesc = st.text_input("Deskripsi (opsional)")
+            ctype = st.selectbox("Tipe nilai", ["Numerik"])
+            direction = st.selectbox("Jenis preferensi", ["Benefit", "Cost"], help="Benefit: semakin besar semakin baik. Cost: semakin kecil semakin baik.")
+            submitted = st.form_submit_button("Tambah Kriteria")
+            if submitted:
+                if not cname.strip(): st.error("Nama kriteria wajib diisi.")
+                elif len(CRITERIA) + len(st.session_state.custom_criteria) >= 15: st.error("Maksimal 15 kriteria didukung agar tabel Random Index AHP tetap tersedia.")
+                elif cname.strip().lower() in [x["name"].lower() for x in st.session_state.custom_criteria] or cname.strip().lower() in [x.lower() for x in CRITERIA]: st.error("Nama kriteria sudah digunakan.")
+                else:
+                    key = "custom_" + str(len(st.session_state.custom_criteria)+1)
+                    st.session_state.custom_criteria.append({"name": cname.strip(), "description": cdesc, "direction": direction, "col": key})
+                    st.session_state.custom_values[key] = [0.0] * len(alternatives)
+                    st.session_state.ahp_done = False
+                    st.success(f"Kriteria '{cname.strip()}' ditambahkan. Isi nilainya pada tabel di bawah.")
+    if st.session_state.custom_criteria:
+        st.markdown("#### Kriteria tambahan")
+        for idx, item in enumerate(st.session_state.custom_criteria):
+            c1, c2, c3 = st.columns([4, 2, 1])
+            c1.write(f"**{item['name']}** — {item['description'] or 'Tanpa deskripsi'}")
+            c2.caption(item["direction"])
+            if c3.button("Hapus", key=f"remove_{item['col']}"):
+                st.session_state.custom_criteria.pop(idx); st.session_state.custom_values.pop(item["col"], None)
+                st.session_state.ahp_done = False
+                st.rerun()
+        st.markdown("#### Masukkan nilai kriteria tambahan untuk setiap alternatif")
+        value_df = pd.DataFrame({"Provider": alternatives["provider"].tolist()})
+        for item in st.session_state.custom_criteria:
+            value_df[item["name"]] = st.session_state.custom_values[item["col"]]
+        edited = st.data_editor(value_df, use_container_width=True, hide_index=True,
+                                disabled=["Provider"], key="custom_values_editor",
+                                column_config={item["name"]: st.column_config.NumberColumn(item["name"], min_value=0.0, step=0.1, required=True) for item in st.session_state.custom_criteria})
+        if st.button("Simpan nilai kriteria tambahan", type="primary"):
+            for item in st.session_state.custom_criteria:
+                st.session_state.custom_values[item["col"]] = edited[item["name"]].fillna(0).astype(float).tolist()
+            st.session_state.ahp_done = False
+            st.success("Nilai kriteria tambahan disimpan.")
+    combined = alternatives.copy()
+    for item in st.session_state.custom_criteria:
+        combined[item["col"]] = st.session_state.custom_values[item["col"]]
+    view_cols = ["alternative_id", "provider"] + COLS + [x["col"] for x in st.session_state.custom_criteria]
+    display_cols = {"alternative_id":"ID", "provider":"Provider", **DISPLAY_NAMES}
+    display_cols.update({x["col"]:x["name"] for x in st.session_state.custom_criteria})
+    st.markdown("#### Matriks keputusan")
+    st.dataframe(combined[view_cols].rename(columns=display_cols), use_container_width=True, hide_index=True)
     with st.expander("Lihat atribut asli dari paper"):
         st.dataframe(raw_data, use_container_width=True, hide_index=True)
-    st.caption(
-        "Aturan preprocessing: batas atas rentang CPU/repository; 1 TB = 1000 GB; "
-        "Unlimited repository dibatasi 250.000 GB; Ya/Tidak dikonversi menjadi 1/0."
-    )
+    st.caption("Data dasar tidak diubah. Nilai kriteria custom disimpan dalam sesi aplikasi dan dapat diubah melalui editor tabel.")
 
 # ============================================================
 # PAGE 3: AHP
 # ============================================================
 elif page == "AHP – Bobot Kriteria":
-    st.subheader("AHP – Perbandingan Berpasangan")
-    st.write(
-        "Pilih salah satu dari 10 sumber bobot. Sembilan sumber merupakan kombinasi eksperimen "
-        "AHP, sedangkan satu sumber menggunakan bobot referensi Mateen et al. (2021). "
-        "Bobot untuk setiap kombinasi dihitung dari matriks perbandingan AHP-nya."
-    )
+    st.subheader("AHP – Pemilihan Sumber Bobot")
     scenarios = load_experiment_scenarios()
     scenario_labels = {
-        "01_CPU_dominan": "01 · CPU dominan",
-        "02_Repository_dominan": "02 · Repository dominan",
-        "03_OS_dominan": "03 · Operating System dominan",
-        "04_Mobile_dominan": "04 · Mobile Access dominan",
-        "05_Synchronization_dominan": "05 · Synchronization dominan",
-        "06_Sharing_dominan": "06 · Sharing dominan",
-        "07_FreeStorage_dominan": "07 · Free Storage dominan",
-        "08_TrialPeriod_dominan": "08 · Trial Period dominan",
-        "10_Kontradiksi_tidak_konsisten": "09 · Preferensi kontradiktif",
+        "01_CPU_dominan": "CPU dominan", "02_Repository_dominan": "Repository dominan",
+        "03_OS_dominan": "Operating System dominan", "04_Mobile_dominan": "Mobile Access dominan",
+        "05_Synchronization_dominan": "Synchronization dominan", "06_Sharing_dominan": "Sharing dominan",
+        "07_FreeStorage_dominan": "Free Storage dominan", "08_TrialPeriod_dominan": "Trial Period dominan",
     }
-    source_options = [scenario_labels[x] for x in scenarios["Scenario"].tolist()]
-    source_options.append("10 · Bobot referensi paper (Mateen et al., 2021)")
-    selected_source = st.radio(
-        "Sumber bobot",
-        source_options,
-        key="ahp_source_choice",
-        horizontal=False,
-    )
-
-    selected_scenario_name = next(
-        (name for name, label in scenario_labels.items() if label == selected_source),
-        None,
-    )
-    if selected_scenario_name:
-        row = scenarios.loc[scenarios["Scenario"] == selected_scenario_name].iloc[0]
-        matrix = matrix_from_scenario(row)
-        weights, lam, ci, cr = calculate_ahp(matrix)
-        source_name = selected_source
+    criteria_names = CRITERIA + [x["name"] for x in st.session_state.custom_criteria]
+    criterion_cols = COLS + [x["col"] for x in st.session_state.custom_criteria]
+    directions = ["Benefit"] * len(CRITERIA) + [x["direction"] for x in st.session_state.custom_criteria]
+    custom_mode = bool(st.session_state.custom_criteria)
+    if custom_mode:
+        st.info("Kriteria custom aktif. Sumber bobot paper dan skenario delapan kriteria tidak diterapkan otomatis. Silakan isi seluruh perbandingan AHP secara manual.")
+        selected_source = "Perbandingan manual pengguna"
     else:
-        matrix = load_paper_matrix()
-        weights = PAPER_WEIGHTS.copy()
-        lam, ci, cr = calculate_ahp(matrix)[1:]
-        source_name = "Bobot referensi paper (Mateen et al., 2021)"
+        source_filter = st.multiselect("Filter sumber bobot", ["Eksperimen dominansi", "Bobot referensi paper", "Preferensi seimbang"], default=["Eksperimen dominansi", "Bobot referensi paper", "Preferensi seimbang"])
+        options = []
+        if "Eksperimen dominansi" in source_filter: options += [f"Eksperimen · {v}" for v in scenario_labels.values()]
+        if "Preferensi seimbang" in source_filter: options += ["Preferensi seimbang (semua kriteria setara)"]
+        if "Bobot referensi paper" in source_filter: options += ["Bobot referensi paper (Mateen et al., 2021)"]
+        if not options: st.warning("Pilih minimal satu kategori sumber bobot."); st.stop()
+        selected_source = st.selectbox("Pilih satu sumber bobot", options)
 
-    st.session_state.weights = weights
-    st.session_state.matrix = matrix
-    st.session_state.cr = cr
-    st.session_state.ahp_done = True
-    st.session_state.weight_source = source_name
-    for result_key in ("topsis_result", "normalized", "weighted", "ideals"):
-        st.session_state.pop(result_key, None)
+    if custom_mode or selected_source == "Perbandingan manual pengguna":
+        n = len(criteria_names)
+        st.write(f"Masukkan nilai Saaty untuk {n*(n-1)//2} pasangan kriteria. Nilai resiprokal diisi otomatis.")
+        pair_values = {}
+        with st.form("manual_ahp_form"):
+            for i in range(n):
+                for j in range(i+1, n):
+                    a, b = st.columns([3, 2])
+                    a.write(f"**{criteria_names[i]}** dibanding **{criteria_names[j]}**")
+                    pair_values[(i,j)] = b.selectbox("Preferensi", SAATY_OPTIONS, index=8, key=f"pair_{i}_{j}", label_visibility="collapsed")
+            submitted = st.form_submit_button("Hitung bobot AHP", type="primary")
+        if submitted:
+            matrix = build_pairwise_matrix(pair_values, n)
+            weights, lam, ci, cr = calculate_ahp(matrix)
+            st.session_state.weights = weights; st.session_state.matrix = matrix
+            st.session_state.cr = cr; st.session_state.ahp_done = True
+            st.session_state.weight_source = selected_source
+            for result_key in ("topsis_result", "normalized", "weighted", "ideals"): st.session_state.pop(result_key, None)
+        if st.session_state.ahp_done and st.session_state.matrix is not None and st.session_state.matrix.shape[0] == len(criteria_names):
+            matrix = st.session_state.matrix; weights = st.session_state.weights; cr = st.session_state.cr
+        else:
+            st.warning("Isi perbandingan lalu klik Hitung bobot AHP."); st.stop()
+    elif selected_source == "Preferensi seimbang (semua kriteria setara)":
+        matrix = np.ones((len(CRITERIA), len(CRITERIA)))
+        weights = np.ones(len(CRITERIA))/len(CRITERIA)
+        _, lam, ci, cr = calculate_ahp(matrix)
+    elif selected_source.startswith("Eksperimen"):
+        selected_label = selected_source.replace("Eksperimen · ", "")
+        scenario_name = next(k for k,v in scenario_labels.items() if v == selected_label)
+        row = scenarios.loc[scenarios["Scenario"] == scenario_name].iloc[0]
+        matrix = matrix_from_scenario(row); weights, lam, ci, cr = calculate_ahp(matrix)
+    else:
+        matrix = load_paper_matrix(); weights = PAPER_WEIGHTS.copy()
+        _, lam, ci, cr = calculate_ahp(matrix)
 
+    st.session_state.weights = weights; st.session_state.matrix = matrix; st.session_state.cr = cr
+    st.session_state.ahp_done = True; st.session_state.weight_source = selected_source
+    for result_key in ("topsis_result", "normalized", "weighted", "ideals"): st.session_state.pop(result_key, None)
     st.divider()
-    st.markdown("#### Bobot kriteria dari sumber terpilih")
-    metric_cols = st.columns(2)
-    metric_cols[0].metric("Consistency Ratio (CR)", f"{cr:.4f}")
-    metric_cols[1].metric("Status konsistensi", "Konsisten" if cr < 0.10 else "Tidak konsisten")
-    if cr < 0.10:
-        st.success("Matriks memenuhi ambang CR < 0,10. Bobot dapat digunakan untuk TOPSIS.")
-    else:
-        st.error("Matriks tidak memenuhi ambang CR < 0,10. TOPSIS akan dikunci untuk sumber bobot ini.")
-
-    weights_table = pd.DataFrame({
-        "Kriteria": CRITERIA,
-        "Bobot": weights,
-        "Bobot (%)": weights * 100,
-    }).sort_values("Bobot", ascending=False).reset_index(drop=True)
-    st.dataframe(
-        weights_table.style.format({"Bobot": "{:.4f}", "Bobot (%)": "{:.2f}%"}),
-        use_container_width=True,
-        hide_index=True,
-    )
-    st.markdown("#### Visualisasi bobot")
-    chart_data = weights_table.set_index("Kriteria")[["Bobot (%)"]]
-    st.bar_chart(chart_data, horizontal=True)
-    with st.expander("Lihat matriks perbandingan berpasangan"):
-        st.dataframe(
-            pd.DataFrame(matrix, index=CRITERIA, columns=CRITERIA).round(4),
-            use_container_width=True,
-        )
-    if selected_scenario_name:
-        st.caption(
-            "Skenario ini merupakan input simulasi untuk eksperimen preferensi, bukan "
-            "preferensi aktual pengguna atau bobot yang dilaporkan dalam paper."
-        )
-    else:
-        st.caption(
-            "Bobot diambil dari hasil AHP yang dilaporkan pada paper. CR diperiksa menggunakan "
-            "matriks perbandingan berpasangan Table 7 yang telah dikoreksi."
-        )
+    m1,m2 = st.columns(2); m1.metric("Consistency Ratio (CR)", f"{cr:.4f}"); m2.metric("Status", "Konsisten" if cr < 0.10 else "Tidak konsisten")
+    if cr < 0.10: st.success("Matriks memenuhi CR < 0,10. Bobot dapat digunakan pada TOPSIS.")
+    else: st.error("CR ≥ 0,10. Perbaiki perbandingan AHP; TOPSIS dikunci.")
+    weights_table = pd.DataFrame({"Kriteria":criteria_names, "Bobot":weights, "Bobot (%)":weights*100}).sort_values("Bobot",ascending=False).reset_index(drop=True)
+    st.dataframe(weights_table.style.format({"Bobot":"{:.4f}","Bobot (%)":"{:.2f}%"}), use_container_width=True, hide_index=True)
+    st.bar_chart(weights_table.set_index("Kriteria")[["Bobot (%)"]], horizontal=True)
+    with st.expander("Matriks perbandingan berpasangan"):
+        st.dataframe(pd.DataFrame(matrix,index=criteria_names,columns=criteria_names).round(4),use_container_width=True)
+    st.caption("Skenario dominansi dan preferensi seimbang adalah simulasi. Skenario kontradiktif sengaja tidak disediakan; konsistensi tetap dievaluasi menggunakan CR.")
 
 # ============================================================
 # PAGE 4: TOPSIS
@@ -388,7 +404,7 @@ elif page == "TOPSIS – Perhitungan":
             f"| CR = {st.session_state.cr:.4f}"
         )
         with st.expander("Bobot AHP yang digunakan", expanded=True):
-            weight_view = pd.DataFrame({"Kriteria": CRITERIA, "Bobot": st.session_state.weights})
+            weight_view = pd.DataFrame({"Kriteria": _active_criteria_names(), "Bobot": st.session_state.weights})
             weight_view["Bobot (%)"] = weight_view["Bobot"] * 100
             st.dataframe(
                 weight_view.style.format({"Bobot": "{:.5f}", "Bobot (%)": "{:.2f}%"}),
@@ -398,7 +414,7 @@ elif page == "TOPSIS – Perhitungan":
 
         if st.button("Jalankan perhitungan TOPSIS", type="primary"):
             (result, decision, normalized, weighted,
-             ideals, distances) = calculate_topsis(alternatives, st.session_state.weights)
+             ideals, distances) = calculate_topsis(_active_data(), st.session_state.weights, _active_criteria_names(), _active_criterion_cols(), _active_directions())
             st.session_state.topsis_result = result
             st.session_state.decision = decision
             st.session_state.normalized = normalized
@@ -417,7 +433,7 @@ elif page == "TOPSIS – Perhitungan":
                     "indikator fitur, dan hari trial."
                 )
                 st.dataframe(
-                    st.session_state.decision.style.format({c: "{:.4f}" for c in CRITERIA}),
+                    st.session_state.decision.style.format({c: "{:.4f}" for c in _active_criteria_names()}),
                     use_container_width=True, hide_index=True
                 )
 
@@ -427,7 +443,7 @@ elif page == "TOPSIS – Perhitungan":
                     "Normalisasi membuat nilai antarkriteria berada pada skala yang dapat dibandingkan."
                 )
                 st.dataframe(
-                    st.session_state.normalized.style.format({c: "{:.6f}" for c in CRITERIA}),
+                    st.session_state.normalized.style.format({c: "{:.6f}" for c in _active_criteria_names()}),
                     use_container_width=True, hide_index=True
                 )
 
@@ -436,14 +452,13 @@ elif page == "TOPSIS – Perhitungan":
                     "Setiap nilai R dikalikan bobot AHP kriterianya: vᵢⱼ = wⱼ × rᵢⱼ."
                 )
                 st.dataframe(
-                    st.session_state.weighted.style.format({c: "{:.6f}" for c in CRITERIA}),
+                    st.session_state.weighted.style.format({c: "{:.6f}" for c in _active_criteria_names()}),
                     use_container_width=True, hide_index=True
                 )
 
             with st.expander("4. Solusi ideal positif (A+) dan negatif (A−)"):
                 st.caption(
-                    "Dalam konfigurasi proyek saat ini seluruh delapan kriteria diperlakukan sebagai benefit. "
-                    "Karena itu A+ adalah nilai maksimum dan A− adalah nilai minimum pada setiap kolom V."
+                    "A+ dan A− ditentukan berdasarkan arah preferensi setiap kriteria: maksimum untuk benefit dan minimum untuk cost."
                 )
                 st.dataframe(
                     st.session_state.ideals.style.format(
