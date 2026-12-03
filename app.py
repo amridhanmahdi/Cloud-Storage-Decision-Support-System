@@ -84,7 +84,7 @@ def matrix_from_scenario(row):
         for j in range(i + 1, len(CRITERIA)):
             pair_label = f"{scenario_criteria[i]} vs {scenario_criteria[j]}"
             values[(i, j)] = str(row[pair_label])
-    return build_pairwise_matrix(values)
+    return build_pairwise_matrix(values, len(CRITERIA))
 
 def load_paper_matrix():
     """Muat matriks perbandingan referensi paper untuk pemeriksaan CR."""
@@ -142,6 +142,34 @@ def build_pairwise_matrix(values, n):
             value = SAATY[values[(i, j)]]
             matrix[i, j] = value; matrix[j, i] = 1 / value
     return matrix
+
+def generate_consistent_pairwise_matrix(n, threshold=0.10, max_attempts=10000, seed=None):
+    """Generate Saaty-scale pairwise judgments and accept only CR < threshold.
+
+    Judgments are derived from latent priority ratios, rounded to the nearest
+    Saaty scale, then validated using the same AHP consistency calculation.
+    """
+    rng = np.random.default_rng(seed)
+    scale = np.array([SAATY[k] for k in SAATY_OPTIONS], dtype=float)
+    for attempt in range(1, max_attempts + 1):
+        # Log-normal priorities create a range of possible criterion importance.
+        spread = 0.75 if attempt <= max_attempts // 2 else 0.45
+        priorities = np.exp(rng.normal(0.0, spread, n))
+        matrix = np.ones((n, n), dtype=float)
+        for i in range(n):
+            for j in range(i + 1, n):
+                ratio = priorities[i] / priorities[j]
+                value = scale[np.argmin(np.abs(np.log(scale) - np.log(ratio)))]
+                matrix[i, j] = value
+                matrix[j, i] = 1.0 / value
+        weights, lam, ci, cr = calculate_ahp(matrix)
+        if cr < threshold:
+            return matrix, weights, lam, ci, cr, attempt
+
+    # A fully equal matrix is the guaranteed-valid fallback (CR = 0).
+    matrix = np.ones((n, n), dtype=float)
+    weights, lam, ci, cr = calculate_ahp(matrix)
+    return matrix, weights, lam, ci, cr, max_attempts
 
 alternatives, raw_data, weight_data = load_data()
 
@@ -325,19 +353,62 @@ elif page == "AHP – Bobot Kriteria":
     directions = ["Benefit"] * len(CRITERIA) + [x["direction"] for x in st.session_state.custom_criteria]
     custom_mode = bool(st.session_state.custom_criteria)
     if custom_mode:
-        st.info("Kriteria custom aktif. Sumber bobot paper dan skenario delapan kriteria tidak diterapkan otomatis. Silakan isi seluruh perbandingan AHP secara manual.")
-        selected_source = "Perbandingan manual pengguna"
+        st.info("Kriteria custom aktif. Sumber bobot paper dan skenario delapan kriteria tidak diterapkan otomatis.")
+        selected_source = st.radio(
+            "Metode pengisian perbandingan AHP",
+            ["Generate otomatis (CR < 0,10)", "Perbandingan manual pengguna"],
+            horizontal=True,
+        )
     else:
-        source_filter = st.multiselect("Filter sumber bobot", ["Eksperimen dominansi", "Bobot referensi paper", "Preferensi seimbang"], default=["Eksperimen dominansi", "Bobot referensi paper", "Preferensi seimbang"])
+        source_filter = st.multiselect(
+            "Filter sumber bobot",
+            ["Eksperimen dominansi", "Bobot referensi paper", "Preferensi seimbang", "Generate otomatis"],
+            default=["Eksperimen dominansi", "Bobot referensi paper", "Preferensi seimbang", "Generate otomatis"],
+        )
         options = []
-        if "Eksperimen dominansi" in source_filter: options += [f"Eksperimen · {v}" for v in scenario_labels.values()]
-        if "Preferensi seimbang" in source_filter: options += ["Preferensi seimbang (semua kriteria setara)"]
-        if "Bobot referensi paper" in source_filter: options += ["Bobot referensi paper (Mateen et al., 2021)"]
-        if not options: st.warning("Pilih minimal satu kategori sumber bobot."); st.stop()
+        if "Eksperimen dominansi" in source_filter:
+            options += [f"Eksperimen · {v}" for v in scenario_labels.values()]
+        if "Preferensi seimbang" in source_filter:
+            options += ["Preferensi seimbang (semua kriteria setara)"]
+        if "Bobot referensi paper" in source_filter:
+            options += ["Bobot referensi paper (Mateen et al., 2021)"]
+        if "Generate otomatis" in source_filter:
+            options += ["Generate otomatis (CR < 0,10)"]
+        if not options:
+            st.warning("Pilih minimal satu kategori sumber bobot.")
+            st.stop()
         selected_source = st.selectbox("Pilih satu sumber bobot", options)
 
-    if custom_mode or selected_source == "Perbandingan manual pengguna":
-        n = len(criteria_names)
+    n = len(criteria_names)
+    if selected_source == "Generate otomatis (CR < 0,10)":
+        st.write("Sistem akan membentuk matriks perbandingan berpasangan menggunakan skala Saaty, menghitung bobot, lalu memeriksa CR. Matriks hanya diterima jika CR < 0,10.")
+        seed_value = st.number_input("Seed (opsional; gunakan angka yang sama untuk hasil yang dapat direproduksi)", min_value=0, max_value=2147483647, value=42, step=1)
+        if st.button("Buat perbandingan AHP otomatis", type="primary"):
+            matrix, weights, lam, ci, cr, attempts = generate_consistent_pairwise_matrix(n, threshold=0.10, seed=int(seed_value))
+            st.session_state.matrix = matrix
+            st.session_state.weights = weights
+            st.session_state.cr = cr
+            st.session_state.ahp_done = True
+            st.session_state.weight_source = selected_source
+            st.session_state.auto_attempts = attempts
+            for result_key in ("topsis_result", "normalized", "weighted", "ideals"):
+                st.session_state.pop(result_key, None)
+        valid_saved = (
+            st.session_state.ahp_done
+            and st.session_state.matrix is not None
+            and st.session_state.matrix.shape == (n, n)
+            and st.session_state.weight_source == selected_source
+        )
+        if not valid_saved:
+            st.info("Klik tombol di atas untuk menghasilkan matriks dan bobot otomatis.")
+            st.stop()
+        matrix = st.session_state.matrix
+        weights = st.session_state.weights
+        cr = st.session_state.cr
+        lam = float(np.mean((matrix @ weights) / weights))
+        ci = (lam - n) / (n - 1) if n > 1 else 0.0
+        st.caption(f"Matriks valid ditemukan setelah {st.session_state.get('auto_attempts', 1)} percobaan.")
+    elif selected_source == "Perbandingan manual pengguna":
         st.write(f"Masukkan nilai Saaty untuk {n*(n-1)//2} pasangan kriteria. Nilai resiprokal diisi otomatis.")
         pair_values = {}
         with st.form("manual_ahp_form"):
@@ -350,14 +421,22 @@ elif page == "AHP – Bobot Kriteria":
         if submitted:
             matrix = build_pairwise_matrix(pair_values, n)
             weights, lam, ci, cr = calculate_ahp(matrix)
-            st.session_state.weights = weights; st.session_state.matrix = matrix
-            st.session_state.cr = cr; st.session_state.ahp_done = True
+            st.session_state.weights = weights
+            st.session_state.matrix = matrix
+            st.session_state.cr = cr
+            st.session_state.ahp_done = True
             st.session_state.weight_source = selected_source
-            for result_key in ("topsis_result", "normalized", "weighted", "ideals"): st.session_state.pop(result_key, None)
-        if st.session_state.ahp_done and st.session_state.matrix is not None and st.session_state.matrix.shape[0] == len(criteria_names):
-            matrix = st.session_state.matrix; weights = st.session_state.weights; cr = st.session_state.cr
+            for result_key in ("topsis_result", "normalized", "weighted", "ideals"):
+                st.session_state.pop(result_key, None)
+        if st.session_state.ahp_done and st.session_state.matrix is not None and st.session_state.matrix.shape == (n, n) and st.session_state.weight_source == selected_source:
+            matrix = st.session_state.matrix
+            weights = st.session_state.weights
+            cr = st.session_state.cr
+            lam = float(np.mean((matrix @ weights) / weights))
+            ci = (lam - n) / (n - 1) if n > 1 else 0.0
         else:
-            st.warning("Isi perbandingan lalu klik Hitung bobot AHP."); st.stop()
+            st.warning("Isi perbandingan lalu klik Hitung bobot AHP.")
+            st.stop()
     elif selected_source == "Preferensi seimbang (semua kriteria setara)":
         matrix = np.ones((len(CRITERIA), len(CRITERIA)))
         weights = np.ones(len(CRITERIA))/len(CRITERIA)
@@ -366,9 +445,11 @@ elif page == "AHP – Bobot Kriteria":
         selected_label = selected_source.replace("Eksperimen · ", "")
         scenario_name = next(k for k,v in scenario_labels.items() if v == selected_label)
         row = scenarios.loc[scenarios["Scenario"] == scenario_name].iloc[0]
-        matrix = matrix_from_scenario(row); weights, lam, ci, cr = calculate_ahp(matrix)
+        matrix = matrix_from_scenario(row)
+        weights, lam, ci, cr = calculate_ahp(matrix)
     else:
-        matrix = load_paper_matrix(); weights = PAPER_WEIGHTS.copy()
+        matrix = load_paper_matrix()
+        weights = PAPER_WEIGHTS.copy()
         _, lam, ci, cr = calculate_ahp(matrix)
 
     st.session_state.weights = weights; st.session_state.matrix = matrix; st.session_state.cr = cr
