@@ -143,18 +143,21 @@ def build_pairwise_matrix(values, n):
             matrix[i, j] = value; matrix[j, i] = 1 / value
     return matrix
 
-def generate_consistent_pairwise_matrix(n, threshold=0.10, max_attempts=10000, seed=None):
-    """Generate Saaty-scale pairwise judgments and accept only CR < threshold.
+def generate_consistent_pairwise_matrix(n, threshold=0.10, max_attempts=10000, seed=None, dominant_index=None):
+    """Generate Saaty judgments with CR below threshold.
 
-    Judgments are derived from latent priority ratios, rounded to the nearest
-    Saaty scale, then validated using the same AHP consistency calculation.
+    If dominant_index is provided, latent priorities are constructed so the
+    selected criterion is the highest-weight criterion. Every rounded matrix
+    is still checked using the normal AHP consistency calculation.
     """
     rng = np.random.default_rng(seed)
     scale = np.array([SAATY[k] for k in SAATY_OPTIONS], dtype=float)
     for attempt in range(1, max_attempts + 1):
-        # Log-normal priorities create a range of possible criterion importance.
-        spread = 0.75 if attempt <= max_attempts // 2 else 0.45
+        spread = 0.30 if attempt <= max_attempts // 2 else 0.18
         priorities = np.exp(rng.normal(0.0, spread, n))
+        if dominant_index is not None:
+            # Strong but not absolute preference for the selected criterion.
+            priorities[dominant_index] = np.exp(rng.uniform(np.log(4.0), np.log(7.0))) * np.max(np.delete(priorities, dominant_index))
         matrix = np.ones((n, n), dtype=float)
         for i in range(n):
             for j in range(i + 1, n):
@@ -163,10 +166,26 @@ def generate_consistent_pairwise_matrix(n, threshold=0.10, max_attempts=10000, s
                 matrix[i, j] = value
                 matrix[j, i] = 1.0 / value
         weights, lam, ci, cr = calculate_ahp(matrix)
-        if cr < threshold:
+        dominant_ok = dominant_index is None or int(np.argmax(weights)) == dominant_index
+        if cr < threshold and dominant_ok:
             return matrix, weights, lam, ci, cr, attempt
 
-    # A fully equal matrix is the guaranteed-valid fallback (CR = 0).
+    # Consistent fallback: derive a reciprocal matrix from a Saaty-compatible
+    # priority vector, then verify CR and the requested dominant criterion.
+    if dominant_index is not None:
+        priorities = np.ones(n, dtype=float)
+        priorities[dominant_index] = 5.0
+        matrix = np.ones((n, n), dtype=float)
+        for i in range(n):
+            for j in range(i + 1, n):
+                ratio = priorities[i] / priorities[j]
+                value = scale[np.argmin(np.abs(np.log(scale) - np.log(ratio)))]
+                matrix[i, j] = value
+                matrix[j, i] = 1.0 / value
+        weights, lam, ci, cr = calculate_ahp(matrix)
+        if cr < threshold and int(np.argmax(weights)) == dominant_index:
+            return matrix, weights, lam, ci, cr, max_attempts
+
     matrix = np.ones((n, n), dtype=float)
     weights, lam, ci, cr = calculate_ahp(matrix)
     return matrix, weights, lam, ci, cr, max_attempts
@@ -355,14 +374,23 @@ elif page == "AHP – Bobot Kriteria":
             "Sistem membentuk matriks perbandingan berpasangan menggunakan skala Saaty, "
             "menghitung bobot, lalu memeriksa CR. Matriks hanya diterima jika CR < 0,10."
         )
+        dominant_criterion = st.selectbox(
+            "Kriteria yang akan mendapatkan bobot paling tinggi",
+            options=criteria_names,
+            index=0,
+            key="ahp_dominant_criterion",
+            help="Kriteria yang dipilih akan diprioritaskan oleh generator agar memperoleh bobot terbesar. CR tetap harus < 0,10.",
+        )
+        st.caption(f"Generator akan memprioritaskan **{dominant_criterion}** sebagai kriteria dengan bobot tertinggi, lalu memvalidasi CR.")
         seed_value = st.number_input(
             "Seed (opsional; gunakan angka yang sama untuk hasil yang dapat direproduksi)",
             min_value=0, max_value=2147483647, value=42, step=1,
             key="ahp_seed",
         )
         if st.button("Buat perbandingan AHP otomatis", type="primary"):
+            dominant_index = criteria_names.index(dominant_criterion)
             matrix, weights, lam, ci, cr, attempts = generate_consistent_pairwise_matrix(
-                n, threshold=0.10, seed=int(seed_value)
+                n, threshold=0.10, seed=int(seed_value), dominant_index=dominant_index
             )
             st.session_state.matrix = matrix
             st.session_state.weights = weights
@@ -371,6 +399,7 @@ elif page == "AHP – Bobot Kriteria":
             st.session_state.weight_source = method
             st.session_state.ahp_criteria_snapshot = criteria_names.copy()
             st.session_state.auto_attempts = attempts
+            st.session_state.auto_dominant_criterion = dominant_criterion
             for result_key in ("topsis_result", "normalized", "weighted", "ideals"):
                 st.session_state.pop(result_key, None)
         valid_saved = (
@@ -591,45 +620,3 @@ elif page == "TOPSIS – Perhitungan":
 elif page == "Hasil Rekomendasi":
     st.subheader("Hasil Rekomendasi")
     if "topsis_result" not in st.session_state:
-        st.warning("Hasil belum tersedia. Jalankan TOPSIS terlebih dahulu.")
-    else:
-        result = st.session_state.topsis_result
-        best = result.iloc[0]
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Peringkat pertama", best["provider"])
-        c2.metric("Closeness Coefficient", f"{best['Closeness Coefficient']:.4f}")
-        c3.metric("Jumlah alternatif", str(len(result)))
-        st.markdown("#### Ranking seluruh provider")
-        st.dataframe(
-            result.style.format({
-                "D+": "{:.5f}",
-                "D-": "{:.5f}",
-                "Closeness Coefficient": "{:.5f}",
-            }),
-            use_container_width=True,
-            hide_index=True,
-        )
-        chart_data = result.sort_values("Closeness Coefficient", ascending=True).set_index("provider")
-        st.markdown("#### Visualisasi nilai preferensi")
-        st.bar_chart(chart_data["Closeness Coefficient"])
-        csv = result.to_csv(index=False).encode("utf-8-sig")
-        st.download_button(
-            "Unduh hasil ranking (CSV)",
-            data=csv,
-            file_name="hasil_ranking_ahp_topsis.csv",
-            mime="text/csv",
-            type="primary",
-        )
-        st.caption(
-            "Peringkat tertinggi adalah alternatif dengan Closeness Coefficient terbesar. "
-            "Interpretasi tetap dibatasi oleh asumsi preprocessing dan karakteristik dataset historis."
-        )
-
-# ============================================================
-# FOOTER
-# ============================================================
-st.divider()
-st.caption(
-    "DSS AHP–TOPSIS | Dataset: Mateen et al. (2021) | "
-    "AHP untuk pembobotan kriteria, TOPSIS untuk pemeringkatan alternatif."
-)
