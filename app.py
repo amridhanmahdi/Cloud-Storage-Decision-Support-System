@@ -354,11 +354,19 @@ elif page == "AHP – Bobot Kriteria":
     custom_mode = bool(st.session_state.custom_criteria)
     if custom_mode:
         st.info("Kriteria custom aktif. Sumber bobot paper dan skenario delapan kriteria tidak diterapkan otomatis.")
-        selected_source = st.radio(
-            "Metode pengisian perbandingan AHP",
-            ["Generate otomatis (CR < 0,10)", "Perbandingan manual pengguna"],
+        # Metode pengisian dikunci ke generate otomatis untuk semua kondisi
+        # ketika kriteria custom aktif; tidak ada jalur input manual.
+        st.markdown("**Metode pengisian perbandingan AHP**")
+        st.radio(
+            "",
+            ["Generate otomatis (CR < 0,10)"],
+            index=0,
+            disabled=True,
             horizontal=True,
+            key="ahp_method_fixed_custom",
+            label_visibility="collapsed",
         )
+        selected_source = "Generate otomatis (CR < 0,10)"
     else:
         source_filter = st.multiselect(
             "Filter sumber bobot",
@@ -381,7 +389,7 @@ elif page == "AHP – Bobot Kriteria":
 
     n = len(criteria_names)
     if selected_source == "Generate otomatis (CR < 0,10)":
-        st.write("Sistem akan membentuk matriks perbandingan berpasangan menggunakan skala Saaty, menghitung bobot, lalu memeriksa CR. Matriks hanya diterima jika CR < 0,10.")
+        st.write("Sistem membentuk matriks perbandingan berpasangan menggunakan skala Saaty, menghitung bobot, lalu memeriksa CR. Metode ini digunakan juga saat kriteria custom aktif. Matriks hanya diterima jika CR < 0,10.")
         seed_value = st.number_input("Seed (opsional; gunakan angka yang sama untuk hasil yang dapat direproduksi)", min_value=0, max_value=2147483647, value=42, step=1)
         if st.button("Buat perbandingan AHP otomatis", type="primary"):
             matrix, weights, lam, ci, cr, attempts = generate_consistent_pairwise_matrix(n, threshold=0.10, seed=int(seed_value))
@@ -408,35 +416,6 @@ elif page == "AHP – Bobot Kriteria":
         lam = float(np.mean((matrix @ weights) / weights))
         ci = (lam - n) / (n - 1) if n > 1 else 0.0
         st.caption(f"Matriks valid ditemukan setelah {st.session_state.get('auto_attempts', 1)} percobaan.")
-    elif selected_source == "Perbandingan manual pengguna":
-        st.write(f"Masukkan nilai Saaty untuk {n*(n-1)//2} pasangan kriteria. Nilai resiprokal diisi otomatis.")
-        pair_values = {}
-        with st.form("manual_ahp_form"):
-            for i in range(n):
-                for j in range(i+1, n):
-                    a, b = st.columns([3, 2])
-                    a.write(f"**{criteria_names[i]}** dibanding **{criteria_names[j]}**")
-                    pair_values[(i,j)] = b.selectbox("Preferensi", SAATY_OPTIONS, index=8, key=f"pair_{i}_{j}", label_visibility="collapsed")
-            submitted = st.form_submit_button("Hitung bobot AHP", type="primary")
-        if submitted:
-            matrix = build_pairwise_matrix(pair_values, n)
-            weights, lam, ci, cr = calculate_ahp(matrix)
-            st.session_state.weights = weights
-            st.session_state.matrix = matrix
-            st.session_state.cr = cr
-            st.session_state.ahp_done = True
-            st.session_state.weight_source = selected_source
-            for result_key in ("topsis_result", "normalized", "weighted", "ideals"):
-                st.session_state.pop(result_key, None)
-        if st.session_state.ahp_done and st.session_state.matrix is not None and st.session_state.matrix.shape == (n, n) and st.session_state.weight_source == selected_source:
-            matrix = st.session_state.matrix
-            weights = st.session_state.weights
-            cr = st.session_state.cr
-            lam = float(np.mean((matrix @ weights) / weights))
-            ci = (lam - n) / (n - 1) if n > 1 else 0.0
-        else:
-            st.warning("Isi perbandingan lalu klik Hitung bobot AHP.")
-            st.stop()
     elif selected_source == "Preferensi seimbang (semua kriteria setara)":
         matrix = np.ones((len(CRITERIA), len(CRITERIA)))
         weights = np.ones(len(CRITERIA))/len(CRITERIA)
