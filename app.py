@@ -620,3 +620,45 @@ elif page == "TOPSIS – Perhitungan":
 elif page == "Hasil Rekomendasi":
     st.subheader("Hasil Rekomendasi")
     if "topsis_result" not in st.session_state:
+        st.warning("Hasil belum tersedia. Jalankan TOPSIS terlebih dahulu.")
+    else:
+        result = st.session_state.topsis_result
+        best = result.iloc[0]
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Peringkat pertama", best["provider"])
+        c2.metric("Closeness Coefficient", f"{best['Closeness Coefficient']:.4f}")
+        c3.metric("Jumlah alternatif", str(len(result)))
+        st.markdown("#### Ranking seluruh provider")
+        st.dataframe(
+            result.style.format({
+                "D+": "{:.5f}",
+                "D-": "{:.5f}",
+                "Closeness Coefficient": "{:.5f}",
+            }),
+            use_container_width=True,
+            hide_index=True,
+        )
+        chart_data = result.sort_values("Closeness Coefficient", ascending=True).set_index("provider")
+        st.markdown("#### Visualisasi nilai preferensi")
+        st.bar_chart(chart_data["Closeness Coefficient"])
+        csv = result.to_csv(index=False).encode("utf-8-sig")
+        st.download_button(
+            "Unduh hasil ranking (CSV)",
+            data=csv,
+            file_name="hasil_ranking_ahp_topsis.csv",
+            mime="text/csv",
+            type="primary",
+        )
+        st.caption(
+            "Peringkat tertinggi adalah alternatif dengan Closeness Coefficient terbesar. "
+            "Interpretasi tetap dibatasi oleh asumsi preprocessing dan karakteristik dataset historis."
+        )
+
+# ============================================================
+# FOOTER
+# ============================================================
+st.divider()
+st.caption(
+    "DSS AHP–TOPSIS | Dataset: Mateen et al. (2021) | "
+    "AHP untuk pembobotan kriteria, TOPSIS untuk pemeringkatan alternatif."
+)
